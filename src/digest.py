@@ -11,6 +11,18 @@ from zoneinfo import ZoneInfo
 from .market import HistoryMetrics, fetch_history_metrics
 from .movers import MACRO_ASSETS, TOP_20_TICKERS, TOP_21_TO_100_TICKERS, fetch_ticker_headlines
 
+MACRO_SHORT_NAMES: dict[str, str] = {
+    "SPY": "SPY",
+    "QQQ": "QQQ",
+    "IWM": "IWM",
+    "^VIX": "VIX",
+    "SMH": "SMH",
+    "TLT": "TLT",
+    "GLD": "GLD",
+    "USO": "USO",
+    "BTC-USD": "BTC",
+}
+
 
 def _gemini_digest_takeaway(summary_text: str, api_key: str, model: str) -> str:
     if not api_key:
@@ -51,10 +63,32 @@ def _gemini_digest_takeaway(summary_text: str, api_key: str, model: str) -> str:
         return ""
 
 
-def _fmt_price(px: float) -> str:
-    if px >= 1000:
+def _fmt_price_compact(px: float) -> str:
+    if px >= 10_000:
+        return f"${px / 1000:.1f}k"
+    if px >= 1_000:
         return f"${px:,.0f}"
     return f"${px:.2f}"
+
+
+def _fmt_pct(val: float) -> str:
+    return f"{val:+.1f}%"
+
+
+def _table(headers: tuple[str, ...], rows: list[tuple[str, ...]], widths: tuple[int, ...]) -> str:
+    """Format a compact <=32-char monospace table that never wraps on mobile Telegram."""
+    def _row(cols: tuple[str, ...]) -> str:
+        parts = []
+        for idx, (col, w) in enumerate(zip(cols, widths)):
+            if idx == 0:
+                parts.append(col[:w].ljust(w))
+            else:
+                parts.append(col[:w].rjust(w))
+        return " ".join(parts)
+
+    sep = "-" * (sum(widths) + len(widths) - 1)
+    out = [_row(headers), sep] + [_row(r) for r in rows]
+    return "<pre>" + html.escape("\n".join(out)) + "</pre>"
 
 
 def build_investment_digest(
@@ -66,14 +100,11 @@ def build_investment_digest(
 ) -> tuple[str | None, dict[str, int]]:
     """
     Scan Top 100 US stocks + Macro ETFs across 1W, 1M, 3M, and 52W-high drawdown.
-    Returns (telegram_html_or_None, stats_dict).
-    On Mon-Thu (unless force=True), returns None if there are no fresh 1W/1M dip/momentum/macro triggers.
-    On Fridays (or force=True), always generates the full Weekly Investment Wrap.
+    Formatted with compact mobile-friendly monospace tables and concise callouts.
     """
     top20_set = set(TOP_20_TICKERS)
     stock_symbols = list(dict.fromkeys(TOP_20_TICKERS + TOP_21_TO_100_TICKERS))
     macro_symbols = [m.ticker for m in MACRO_ASSETS]
-    macro_labels = {m.ticker: m.label for m in MACRO_ASSETS}
     all_symbols = list(dict.fromkeys(macro_symbols + stock_symbols))
 
     metrics: dict[str, HistoryMetrics] = {}
@@ -90,21 +121,19 @@ def build_investment_digest(
 
     print(f"[digest] Loaded 1Y daily history for {len(metrics)}/{len(all_symbols)} symbols.")
 
-    # 1. Macro pulse & macro correction flags
     macro_rows: list[HistoryMetrics] = [metrics[s] for s in macro_symbols if s in metrics]
-    macro_alerts: list[str] = []
+    macro_alerts: list[HistoryMetrics] = []
     for m in macro_rows:
         if m.ticker in {"SPY", "QQQ", "IWM"}:
             if m.chg_1w_pct <= -4.0 or m.chg_1m_pct <= -7.0 or m.drawdown_52w_pct <= -10.0:
-                macro_alerts.append(m.ticker)
+                macro_alerts.append(m)
         elif m.ticker == "BTC-USD":
             if abs(m.chg_1w_pct) >= 12.0 or abs(m.chg_1m_pct) >= 20.0:
-                macro_alerts.append(m.ticker)
+                macro_alerts.append(m)
         elif m.ticker in {"GLD", "USO", "TLT"}:
             if abs(m.chg_1w_pct) >= 6.0 or abs(m.chg_1m_pct) >= 10.0:
-                macro_alerts.append(m.ticker)
+                macro_alerts.append(m)
 
-    # 2. Fresh Pullbacks (1W / 1M dips — timely investment opportunities)
     fresh_dips: list[tuple[bool, HistoryMetrics]] = []
     deep_value: list[tuple[bool, HistoryMetrics]] = []
     momentum: list[tuple[bool, HistoryMetrics]] = []
@@ -115,22 +144,18 @@ def build_investment_digest(
             continue
         is_t20 = sym in top20_set
 
-        # Fresh 1W / 1M pullback thresholds
         if (is_t20 and (m.chg_1w_pct <= -8.0 or m.chg_1m_pct <= -12.0)) or (
             not is_t20 and (m.chg_1w_pct <= -12.0 or m.chg_1m_pct <= -18.0)
         ):
             fresh_dips.append((is_t20, m))
-        # Deep 52W-high drawdown (even if flat this week)
         elif (is_t20 and m.drawdown_52w_pct <= -20.0) or (not is_t20 and m.drawdown_52w_pct <= -30.0):
             deep_value.append((is_t20, m))
 
-        # Strong multi-week momentum
         if (is_t20 and (m.chg_1w_pct >= 10.0 or m.chg_1m_pct >= 18.0)) or (
             not is_t20 and (m.chg_1w_pct >= 15.0 or m.chg_1m_pct >= 25.0)
         ):
             momentum.append((is_t20, m))
 
-    # Sort: Top 20 first, then sharpest move
     fresh_dips.sort(key=lambda x: (0 if x[0] else 1, min(x[1].chg_1w_pct, x[1].chg_1m_pct)))
     deep_value.sort(key=lambda x: (0 if x[0] else 1, x[1].drawdown_52w_pct))
     momentum.sort(key=lambda x: (0 if x[0] else 1, -max(x[1].chg_1w_pct, x[1].chg_1m_pct)))
@@ -149,90 +174,136 @@ def build_investment_digest(
         local_now = now_utc
     is_friday = local_now.weekday() == 4
 
-    # On Mon-Thu (when not forced), only send if there are fresh 1W/1M opportunities or macro moves
     if not force and not is_friday and not (fresh_dips or momentum or macro_alerts):
-        print("[digest] Quiet mid-week tape (no fresh 1W/1M dip/momentum/macro triggers) — skipping send.")
+        print("[digest] Quiet mid-week tape — skipping send.")
         return None, stats
 
-    # Fetch 1 headline for top 3 fresh dips to explain WHY each stock pulled back
-    dip_reasons: dict[str, str] = {}
+    # Fetch 1 headline for top 3 fresh dips
+    dip_reasons: list[tuple[str, str, str]] = []
     for _is_t20, m in fresh_dips[:3]:
         hl = fetch_ticker_headlines(m.ticker, m.company_name)
         if hl:
             title = hl[0][0]
-            if len(title) > 100:
-                title = title[:97].rsplit(" ", 1)[0] + "..."
-            dip_reasons[m.ticker] = title
+            if len(title) > 85:
+                title = title[:82].rsplit(" ", 1)[0] + "..."
+            dip_reasons.append((m.ticker, title, hl[0][1]))
 
-    header = (
-        f"📊 <b>WEEKLY INVESTMENT RADAR</b> · {local_now.strftime('%b %d, %Y')}"
-        if is_friday
-        else f"📊 <b>INVESTMENT OPPORTUNITY RADAR</b> · {local_now.strftime('%b %d, %Y')}"
-    )
+    title_prefix = "WEEKLY INVESTMENT RADAR" if is_friday else "INVESTMENT RADAR"
+    lines: list[str] = [f"📊 <b>{title_prefix}</b> · {local_now.strftime('%b %d')}"]
 
-    lines: list[str] = [header, ""]
-
-    # Optional Gemini 2-sentence synthesis
+    # Highlight Callout Box (AI takeaway if Gemini key set, else crisp auto-highlights)
+    highlights: list[str] = []
     if gemini_api_key:
         plain_summary = (
             "Macro: "
-            + ", ".join(f"{m.ticker} 1W {m.chg_1w_pct:+.1f}% 1M {m.chg_1m_pct:+.1f}% vs52wH {m.drawdown_52w_pct:+.1f}%" for m in macro_rows)
+            + ", ".join(f"{m.ticker} 1W {m.chg_1w_pct:+.1f}% 1M {m.chg_1m_pct:+.1f}% 52W {m.drawdown_52w_pct:+.1f}%" for m in macro_rows)
             + "\nFresh Dips: "
-            + ", ".join(f"{m.ticker} 1W {m.chg_1w_pct:+.1f}% 1M {m.chg_1m_pct:+.1f}% vs52wH {m.drawdown_52w_pct:+.1f}%" for _, m in fresh_dips[:6])
+            + ", ".join(f"{m.ticker} 1W {m.chg_1w_pct:+.1f}% 1M {m.chg_1m_pct:+.1f}%" for _, m in fresh_dips[:5])
+            + "\nDeep Value: "
+            + ", ".join(f"{m.ticker} 52W {m.drawdown_52w_pct:+.1f}% 1W {m.chg_1w_pct:+.1f}%" for _, m in deep_value[:5])
             + "\nMomentum: "
-            + ", ".join(f"{m.ticker} 1W {m.chg_1w_pct:+.1f}% 1M {m.chg_1m_pct:+.1f}%" for _, m in momentum[:6])
+            + ", ".join(f"{m.ticker} 1W {m.chg_1w_pct:+.1f}% 1M {m.chg_1m_pct:+.1f}%" for _, m in momentum[:5])
         )
         takeaway = _gemini_digest_takeaway(plain_summary, gemini_api_key, gemini_model)
         if takeaway:
-            lines.extend([f"💡 <i>{html.escape(takeaway)}</i>", ""])
+            highlights.append(html.escape(takeaway))
 
-    # Section 1: Macro & Market Pulse
-    lines.append("<b>🌍 Macro &amp; Market Pulse (1W · 1M · vs 52W High)</b>")
-    for m in macro_rows:
-        flag = "🔴 " if m.ticker in macro_alerts else ""
-        label = html.escape(macro_labels.get(m.ticker, m.ticker))
-        sym = html.escape(m.ticker)
+    if not highlights:
+        for m in macro_alerts[:2]:
+            short = MACRO_SHORT_NAMES.get(m.ticker, m.ticker)
+            if abs(m.chg_1m_pct) >= 15:
+                highlights.append(f"• <b>{short}</b> {m.chg_1m_pct:+.1f}% this month ({m.drawdown_52w_pct:+.1f}% off high)")
+            elif abs(m.chg_1w_pct) >= 5:
+                highlights.append(f"• <b>{short}</b> {m.chg_1w_pct:+.1f}% this week ({m.drawdown_52w_pct:+.1f}% off high)")
+            else:
+                highlights.append(f"• <b>{short}</b> {m.drawdown_52w_pct:+.1f}% below 52W high")
+        if fresh_dips:
+            top_dip = fresh_dips[0][1]
+            highlights.append(
+                f"• Top dip: <b>${html.escape(top_dip.ticker)}</b> (1W {top_dip.chg_1w_pct:+.1f}%, 1M {top_dip.chg_1m_pct:+.1f}%)"
+            )
+        elif deep_value:
+            d1 = deep_value[0][1]
+            highlights.append(
+                f"• Deepest Top-20 discount: <b>${html.escape(d1.ticker)}</b> ({d1.drawdown_52w_pct:+.1f}% off high)"
+            )
+
+    if highlights:
+        lines.append("<blockquote>" + "\n".join(highlights) + "</blockquote>")
+
+    # 1. Macro Table (30 chars wide — crisp alignment on mobile)
+    macro_table_rows = [
+        (
+            MACRO_SHORT_NAMES.get(m.ticker, m.ticker),
+            _fmt_pct(m.chg_1w_pct),
+            _fmt_pct(m.chg_1m_pct),
+            _fmt_pct(m.drawdown_52w_pct),
+        )
+        for m in macro_rows
+    ]
+    lines.append(
+        "\n🌍 <b>MACRO PULSE</b>\n"
+        + _table(("Asset", "1W", "1M", "vs52W"), macro_table_rows, (5, 7, 7, 7))
+    )
+
+    # 2. Fresh 1W/1M Pullbacks Table (when present)
+    if fresh_dips:
+        dip_rows = [
+            (
+                m.ticker,
+                _fmt_price_compact(m.price),
+                _fmt_pct(m.chg_1w_pct),
+                _fmt_pct(m.chg_1m_pct),
+            )
+            for _, m in fresh_dips[:5]
+        ]
         lines.append(
-            f"{flag}<b>{sym}</b> ({label}): {_fmt_price(m.price)} | "
-            f"1W {m.chg_1w_pct:+.1f}% · 1M {m.chg_1m_pct:+.1f}% · 52W {m.drawdown_52w_pct:+.1f}%"
+            "\n📉 <b>FRESH PULLBACKS</b>\n"
+            + _table(("Stock", "Price", "1W", "1M"), dip_rows, (5, 7, 7, 7))
+        )
+        if dip_reasons:
+            reason_lines = []
+            for sym, title, url in dip_reasons:
+                safe_title = html.escape(title)
+                if url:
+                    reason_lines.append(f'• <b>${html.escape(sym)}</b>: <a href="{html.escape(url, quote=True)}">{safe_title}</a>')
+                else:
+                    reason_lines.append(f"• <b>${html.escape(sym)}</b>: {safe_title}")
+            lines.append("<blockquote>" + "\n".join(reason_lines) + "</blockquote>")
+
+    # 3. Deep Discounts Off 52W High Table
+    if deep_value:
+        val_rows = [
+            (
+                m.ticker,
+                _fmt_price_compact(m.price),
+                _fmt_pct(m.drawdown_52w_pct),
+                _fmt_pct(m.chg_1m_pct),
+            )
+            for _, m in deep_value[:5]
+        ]
+        lines.append(
+            "\n🏷️ <b>BIGGEST DISCOUNTS (Top 20/100)</b>\n"
+            + _table(("Stock", "Price", "vs52W", "1M"), val_rows, (5, 7, 7, 7))
         )
 
-    # Section 2: Fresh Multi-Day / Monthly Pullbacks
-    if fresh_dips:
-        lines.extend(["", "<b>📉 Fresh Pullbacks (1W / 1M Dip Opportunities)</b>"])
-        for is_t20, m in fresh_dips[:6]:
-            tag = "★ Top 20" if is_t20 else "Top 100"
-            lines.append(
-                f"• <b>${html.escape(m.ticker)}</b> ({tag}) {_fmt_price(m.price)} — "
-                f"1W <b>{m.chg_1w_pct:+.1f}%</b> · 1M <b>{m.chg_1m_pct:+.1f}%</b> · 52W {m.drawdown_52w_pct:+.1f}%"
-            )
-            if m.ticker in dip_reasons:
-                lines.append(f"   ↳ <i>{html.escape(dip_reasons[m.ticker])}</i>")
-
-    # Section 3: Deep Discounts Off 52-Week High (Top 20 & Top 100)
-    if deep_value:
-        lines.extend(["", "<b>🏷️ Deep Discounts Off 52-Week High</b>"])
-        for is_t20, m in deep_value[:5]:
-            tag = "★ Top 20" if is_t20 else "Top 100"
-            lines.append(
-                f"• <b>${html.escape(m.ticker)}</b> ({tag}) {_fmt_price(m.price)} — "
-                f"<b>{m.drawdown_52w_pct:+.1f}%</b> off {_fmt_price(m.high_52w)} high (1M {m.chg_1m_pct:+.1f}%)"
-            )
-
-    # Section 4: Multi-Week Momentum Leaders
+    # 4. Multi-Week Momentum Table
     if momentum:
-        lines.extend(["", "<b>🚀 Strongest Multi-Week Momentum</b>"])
-        for is_t20, m in momentum[:5]:
-            tag = "★ Top 20" if is_t20 else "Top 100"
-            lines.append(
-                f"• <b>${html.escape(m.ticker)}</b> ({tag}) {_fmt_price(m.price)} — "
-                f"1W <b>{m.chg_1w_pct:+.1f}%</b> · 1M <b>{m.chg_1m_pct:+.1f}%</b> · 3M {m.chg_3m_pct:+.1f}%"
+        mom_rows = [
+            (
+                m.ticker,
+                _fmt_price_compact(m.price),
+                _fmt_pct(m.chg_1w_pct),
+                _fmt_pct(m.chg_1m_pct),
             )
-
-    lines.extend(["", "<i>Timeframes: 1W (5d) · 1M (21d) · 3M (63d) · 52W High</i>"])
+            for _, m in momentum[:5]
+        ]
+        lines.append(
+            "\n🚀 <b>TOP MOMENTUM</b>\n"
+            + _table(("Stock", "Price", "1W", "1M"), mom_rows, (5, 7, 7, 7))
+        )
 
     msg = "\n".join(lines)
-    # Keep safely under Telegram's 4096-character limit
     if len(msg) > 3950:
         msg = msg[:3940] + "\n…"
     return msg, stats
