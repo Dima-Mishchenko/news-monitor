@@ -1,0 +1,71 @@
+name: Stock Catalyst Radar
+
+on:
+  schedule:
+    # Polls every 5 minutes, 24/7.
+    # TIP: Unlimited & $0 on a PUBLIC GitHub repo (secrets stay encrypted in GitHub Secrets).
+    # If you prefer a PRIVATE repo (2,000 free min/month limit), change this line to:
+    # - cron: "*/15 11-23 * * 1-5"   # ~1,100 min/month (US pre-market + regular + after-hours, Mon-Fri)
+    - cron: "*/5 * * * *"
+
+  workflow_dispatch:
+    inputs:
+      test_telegram:
+        description: "Send a sample Moderna-style test alert to Telegram"
+        type: boolean
+        default: false
+      dry_run:
+        description: "Poll live feeds and print output in logs without sending to Telegram"
+        type: boolean
+        default: false
+
+# Prevent overlapping runs so deduplication state is always consistent
+concurrency:
+  group: stock-catalyst-radar
+  cancel-in-progress: false
+
+jobs:
+  poll:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Restore deduplication & SEC ticker state
+        if: ${{ inputs.test_telegram != true && inputs.dry_run != true }}
+        uses: actions/cache@v4
+        with:
+          path: state
+          key: catalyst-state-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            catalyst-state-
+
+      - name: Run Catalyst Radar
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          FINNHUB_API_KEY: ${{ secrets.FINNHUB_API_KEY }}
+          MIN_IMPACT: ${{ vars.MIN_IMPACT || 'HIGH' }}
+          MIN_PRICE: ${{ vars.MIN_PRICE || '1.0' }}
+          TOP20_MOVE_PCT: ${{ vars.TOP20_MOVE_PCT || '7.0' }}
+          TOP100_MOVE_PCT: ${{ vars.TOP100_MOVE_PCT || '10.0' }}
+          BIG_MOVER_PCT: ${{ vars.BIG_MOVER_PCT || '20.0' }}
+          TIMEZONE: ${{ vars.TIMEZONE || 'Asia/Bangkok' }}
+          WATCHLIST: ${{ vars.WATCHLIST || '' }}
+          MAX_ITEM_AGE_MINUTES: ${{ vars.MAX_ITEM_AGE_MINUTES || '90' }}
+        run: |
+          if [ "${{ inputs.test_telegram }}" = "true" ]; then
+            python3 -m src.main --test-telegram
+          elif [ "${{ inputs.dry_run }}" = "true" ]; then
+            python3 -m src.main --dry-run
+          else
+            python3 -m src.main
+          fi
