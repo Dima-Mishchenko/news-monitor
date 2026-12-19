@@ -12,11 +12,13 @@ Zero paid APIs. Zero `pip` dependencies (pure Python 3 standard library).
 - **PR Newswire RSS** (Main, Health/Biotech, Financial Services, Business Tech)
 - **SEC EDGAR Form 8-K Live Feed** (material events across all US-listed tickers, filtered by rare crisis items or `≥5%` live stock move so routine filings don't spam you)
 - **FDA Press Releases & Drugs RSS**
-- **Yahoo Finance Live Quotes & Sudden Mover Scanner** (includes extended-hours pre-market & after-hours price, % move vs. previous close, and volume):
-  - **Top 20 US mega-caps**: alerts on any `≥ 7%` move (`TOP20_MOVE_PCT`)
-  - **Top 21–100 US large-caps**: alerts on any `≥ 10%` move (`TOP100_MOVE_PCT`)
-  - **Market-wide big-cap breakouts** (`≥ $2B` market cap, `≥ 200K` volume): alerts on any `≥ 20%` move (`BIG_MOVER_PCT`) to catch Moderna-style surges even outside the Top 100
-  - Automatically pulls the latest breaking headlines from **Google News RSS + Yahoo Finance News** to explain *why* the stock is moving!
+- **Yahoo Finance Live Quotes & Multi-Timeframe Scanner** (includes extended-hours pre-market & after-hours price, % move vs. previous close, 30-min flash velocity, and volume):
+  - **Top 20 US mega-caps**: Daily `±7%` **or** 30-min flash `±4%` (`TOP20_MOVE_PCT`, `TOP20_30M_PCT`)
+  - **Top 21–100 US large-caps**: Daily `±10%` **or** 30-min flash `±6%` (`TOP100_MOVE_PCT`, `TOP100_30M_PCT`)
+  - **Broad Market & Macro Shocks**: `SPY` (`±2%` / 30m `±1.2%`), `QQQ` (`±2.5%` / 30m `±1.5%`), `IWM` (`±3%`), `^VIX` (`+20%` spike), `SMH` (`±4%`), `TLT` (`±2.5%`), `GLD` (`±3%`), `USO` (`±5%`), `BTC-USD` (`±6%`)
+  - **Market-wide big-cap breakouts** (`≥ $2B` market cap, `≥ 200K` volume): Daily `±20%` (`BIG_MOVER_PCT`) to catch Moderna-style surges even outside the Top 100
+  - **Investment Opportunity Digest** (`.github/workflows/investment-digest.yml`, weekdays at 20:00 Bangkok / 13:00 UTC): scans **1-Week, 1-Month, 3-Month, and 52-Week-High drawdowns** across Top 100 + Macro ETFs to surface blue-chip dips, deep value discounts, and multi-week momentum leaders
+  - Automatically pulls the latest breaking headlines from **Google News RSS + Yahoo Finance News** to explain *why* the stock or market is moving!
 - **Optional Free Add-ons**:
   - **Gemini API Free Tier** (`GEMINI_API_KEY`) — AI filter that drops corporate fluff and summarizes *why it matters* + *key risk*
   - **Finnhub Free Tier** (`FINNHUB_API_KEY`) — adds extra breaking market & M&A headlines

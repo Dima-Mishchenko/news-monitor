@@ -55,8 +55,11 @@ jobs:
           FINNHUB_API_KEY: ${{ secrets.FINNHUB_API_KEY }}
           MIN_IMPACT: ${{ vars.MIN_IMPACT || 'HIGH' }}
           MIN_PRICE: ${{ vars.MIN_PRICE || '1.0' }}
+          ENABLE_MACRO_SCANNER: ${{ vars.ENABLE_MACRO_SCANNER || 'true' }}
           TOP20_MOVE_PCT: ${{ vars.TOP20_MOVE_PCT || '7.0' }}
           TOP100_MOVE_PCT: ${{ vars.TOP100_MOVE_PCT || '10.0' }}
+          TOP20_30M_PCT: ${{ vars.TOP20_30M_PCT || '4.0' }}
+          TOP100_30M_PCT: ${{ vars.TOP100_30M_PCT || '6.0' }}
           BIG_MOVER_PCT: ${{ vars.BIG_MOVER_PCT || '20.0' }}
           TIMEZONE: ${{ vars.TIMEZONE || 'Asia/Bangkok' }}
           WATCHLIST: ${{ vars.WATCHLIST || '' }}

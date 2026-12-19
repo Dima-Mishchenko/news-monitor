@@ -1,0 +1,45 @@
+name: Investment Opportunity Digest
+
+on:
+  schedule:
+    # Runs once every weekday at 13:00 UTC (20:00 Bangkok / 8-9 AM ET, right before US market open).
+    # Mon-Thu: sends only if fresh 1W/1M dip, momentum, or macro correction triggers.
+    # Friday: always sends the full Weekly Investment Wrap.
+    - cron: "0 13 * * 1-5"
+
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Print the digest in logs without sending to Telegram"
+        type: boolean
+        default: false
+
+jobs:
+  digest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Run Investment Opportunity Digest
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          TIMEZONE: ${{ vars.TIMEZONE || 'Asia/Bangkok' }}
+          DIGEST_ALWAYS_SEND: ${{ vars.DIGEST_ALWAYS_SEND || 'false' }}
+        run: |
+          if [ "${{ inputs.dry_run }}" = "true" ]; then
+            python3 -m src.main --force-digest --dry-run
+          elif [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            python3 -m src.main --force-digest
+          else
+            python3 -m src.main --digest
+          fi

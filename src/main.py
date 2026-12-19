@@ -6,6 +6,7 @@ import sys
 from datetime import datetime, timedelta, timezone
 
 from .config import Config
+from .digest import build_investment_digest
 from .feeds import NewsItem, fetch_all_news
 from .filter import ScoredAlert, refine_with_gemini, rule_evaluate
 from .market import Quote, fetch_quote
@@ -283,23 +284,27 @@ def run_poll(cfg: Config) -> int:
 
         candidates.append(scored)
 
-    # Layer 2: Top 20 (>=7%), Top 100 (>=10%), and Big-Cap Breakout (>=20%) Sudden Mover Scanner
+    # Layer 2 & 3: Top 20/100 (daily + 30m flash), Broad Market/Macro shocks, & Big-Cap Breakouts
     mover_alerts_added = 0
     if cfg.enable_mover_scanner:
         movers = scan_sudden_movers(
             top20_pct=cfg.top20_move_pct,
             top100_pct=cfg.top100_move_pct,
+            top20_30m_pct=cfg.top20_30m_pct,
+            top100_30m_pct=cfg.top100_30m_pct,
             big_mover_pct=cfg.big_mover_pct,
             big_mover_min_mcap_b=cfg.big_mover_min_mcap_b,
+            enable_macro=cfg.enable_macro_scanner,
             gemini_api_key=cfg.gemini_api_key,
             gemini_model=cfg.gemini_model,
         )
-        for _tier, mover_alert in movers:
+        for _tier, step_pct, mover_alert in movers:
             sym = mover_alert.tickers[0] if mover_alert.tickers else ""
             pct = mover_alert.quote.change_pct if mover_alert.quote else 0.0
             if not sym:
                 continue
-            if not cfg.dry_run and not state.should_alert_mover(sym, pct, cfg.mover_step_pct):
+            effective_step = min(step_pct, cfg.mover_step_pct) if _tier.startswith("MARKET") else cfg.mover_step_pct
+            if not cfg.dry_run and not state.should_alert_mover(sym, pct, effective_step):
                 print(f"[movers] Cooldown active for {sym} ({pct:+.1f}%) — skipping duplicate.")
                 continue
             candidates.append(mover_alert)
@@ -351,6 +356,29 @@ def run_poll(cfg: Config) -> int:
     return 0
 
 
+def run_digest(cfg: Config, *, force: bool = False) -> int:
+    msg, stats = build_investment_digest(
+        tz_name=cfg.timezone,
+        gemini_api_key=cfg.gemini_api_key,
+        gemini_model=cfg.gemini_model,
+        force=force or cfg.digest_always_send,
+    )
+    print(f"[digest] Stats: {stats}")
+    if not msg:
+        return 0
+    if cfg.dry_run:
+        print("\n" + "=" * 60)
+        print(msg)
+        print("=" * 60)
+        return 0
+    if not cfg.telegram_bot_token or not cfg.telegram_chat_id:
+        print("[error] TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID are required to send digest.")
+        return 1
+    send_telegram_message(cfg.telegram_bot_token, cfg.telegram_chat_id, msg)
+    print("[digest] Investment Opportunity Digest sent to Telegram!")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     _load_dotenv()
 
@@ -377,6 +405,16 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="Run built-in high-impact vs noise sample headlines through the filter.",
     )
+    parser.add_argument(
+        "--digest",
+        action="store_true",
+        help="Run the multi-timeframe (1W / 1M / 52W-high) Investment Opportunity Digest.",
+    )
+    parser.add_argument(
+        "--force-digest",
+        action="store_true",
+        help="Always send the Investment Opportunity Digest even on quiet mid-week days.",
+    )
     args = parser.parse_args(argv)
 
     cfg = Config.from_env(dry_run_override=True if args.dry_run else None)
@@ -387,6 +425,8 @@ def main(argv: list[str] | None = None) -> int:
         return run_test_telegram(cfg)
     if args.replay_sample:
         return run_replay_sample(cfg)
+    if args.digest or args.force_digest:
+        return run_digest(cfg, force=args.force_digest)
     return run_poll(cfg)
 
 

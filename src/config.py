@@ -49,11 +49,15 @@ class Config:
     min_impact: str = "HIGH"  # HIGH or MEDIUM
     min_price: float = 1.0  # skip sub-$1 illiquid penny stocks (set 0 to disable)
     enable_mover_scanner: bool = True
+    enable_macro_scanner: bool = True
     top20_move_pct: float = 7.0
     top100_move_pct: float = 10.0
+    top20_30m_pct: float = 4.0
+    top100_30m_pct: float = 6.0
     big_mover_pct: float = 20.0
     big_mover_min_mcap_b: float = 2.0
     mover_step_pct: float = 5.0  # re-alert same stock only if it moves another >=5%
+    digest_always_send: bool = False
     max_item_age_minutes: int = 90
     max_alerts_per_run: int = 8
     timezone: str = "Asia/Bangkok"
@@ -85,11 +89,15 @@ class Config:
             min_impact=min_impact,
             min_price=_env_float("MIN_PRICE", 1.0),
             enable_mover_scanner=_env_bool("ENABLE_MOVER_SCANNER", True),
+            enable_macro_scanner=_env_bool("ENABLE_MACRO_SCANNER", True),
             top20_move_pct=_env_float("TOP20_MOVE_PCT", 7.0),
             top100_move_pct=_env_float("TOP100_MOVE_PCT", 10.0),
+            top20_30m_pct=_env_float("TOP20_30M_PCT", 4.0),
+            top100_30m_pct=_env_float("TOP100_30M_PCT", 6.0),
             big_mover_pct=_env_float("BIG_MOVER_PCT", 20.0),
             big_mover_min_mcap_b=_env_float("BIG_MOVER_MIN_MCAP_B", 2.0),
             mover_step_pct=_env_float("MOVER_STEP_PCT", 5.0),
+            digest_always_send=_env_bool("DIGEST_ALWAYS_SEND", False),
             max_item_age_minutes=_env_int("MAX_ITEM_AGE_MINUTES", 90),
             max_alerts_per_run=_env_int("MAX_ALERTS_PER_RUN", 8),
             timezone=os.getenv("TIMEZONE", "Asia/Bangkok").strip() or "Asia/Bangkok",
