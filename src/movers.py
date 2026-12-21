@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import html
 import json
+import os
 import re
+import time
 import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
@@ -14,23 +16,124 @@ from .feeds import NewsItem
 from .filter import ScoredAlert, refine_with_gemini
 from .market import Quote, fetch_quote
 
-# Top 20 largest US-listed stocks by market cap (daily >= 7% or 30m >= 4%)
+# Fallback Top 20 & Top 21-100 (Dec 2026 live market-cap order) used only if Nasdaq API is unavailable
 TOP_20_TICKERS: list[str] = [
-    "NVDA", "AAPL", "MSFT", "AMZN", "GOOGL", "META", "AVGO", "TSLA", "BRK-B", "LLY",
-    "WMT", "JPM", "V", "MA", "XOM", "ORCL", "NFLX", "COST", "JNJ", "PLTR",
+    "AAPL", "GOOGL", "NVDA", "MSFT", "AMZN", "SPCX", "ANT", "AVGO", "TSM", "META",
+    "TSLA", "BRK-B", "LLY", "WMT", "SKHY", "MU", "AMD", "JPM", "V", "XOM",
 ]
 
-# Next 80 largest US-listed stocks (Top 21-100; daily >= 10% or 30m >= 6%)
 TOP_21_TO_100_TICKERS: list[str] = [
-    "TSM", "ABBV", "HD", "BAC", "PG", "CVX", "KO", "GE", "TMUS", "CSCO",
-    "AMD", "UNH", "PM", "WFC", "IBM", "CRM", "ABT", "LIN", "MCD", "MRK",
-    "T", "MS", "GS", "RTX", "AXP", "INTU", "CAT", "PEP", "UBER", "QCOM",
-    "TXN", "BKNG", "NOW", "ISRG", "DIS", "TMO", "SPGI", "BLK", "VZ", "SCHW",
-    "BA", "AMGN", "C", "HON", "NEE", "PGR", "DHR", "SYK", "TJX", "LOW",
-    "UNP", "ETN", "DE", "COP", "GILD", "PFE", "ADBE", "PANW", "CRWD", "APP",
-    "ANET", "MU", "LRCX", "KLAC", "AMAT", "ADI", "SNPS", "CDNS", "SHOP", "SPOT",
-    "MELI", "COIN", "HOOD", "ARM", "ASML", "NVO", "AZN", "SAP", "BABA", "GEV",
+    "JNJ", "MA", "ASML", "CSCO", "ABBV", "PLTR", "COST", "PG", "KO", "PANW",
+    "CVX", "ORCL", "GE", "MRK", "HD", "BAC", "INTC", "UNH", "ANET", "NVS",
+    "PM", "TXN", "RTX", "TM", "AZN", "SHEL", "TMO", "MS", "CRWD", "IBM",
+    "CAT", "HSBC", "AMAT", "AMGN", "NFLX", "RY", "LRCX", "SAP", "GS", "WFC",
+    "LIN", "DELL", "DIS", "GEV", "SHOP", "MUFG", "ARM", "VZ", "AXP", "BABA",
+    "MCD", "KLAC", "GILD", "APH", "PEP", "BHP", "WELL", "WMB", "C", "ABT",
+    "QCOM", "TTE", "ADI", "TMUS", "TD", "NEE", "BLK", "NVO", "DE", "UNP",
+    "DHR", "APP", "SCHW", "T", "SAN", "MRVL", "COP", "TJX", "SONY", "CRM",
 ]
+
+NASDAQ_SCREENER_URL = (
+    "https://api.nasdaq.com/api/screener/stocks?tableonly=true&limit=25&offset=0&download=true"
+)
+TOP100_CACHE_TTL_SECONDS = 24 * 3600  # refresh market-cap rankings daily
+
+_SKIP_INSTRUMENT_RE = re.compile(
+    r"\b(?:preferred|depositary\s+shares\s+representing|warrant|unit|rights|notes|debenture|zones|trust)\b",
+    re.I,
+)
+_CLASS_STRIP_RE = re.compile(
+    r"\b(?:class\s+[a-z]|common\s+stock|capital\s+stock|ordinary\s+shares|"
+    r"american\s+depositary.*|new\s+york\s+registry.*|inc\.?|corp\.?|corporation|"
+    r"company|co\.?|ltd\.?|limited|plc|n\.v\.?|holdings?|group|pbc|\(de\))\b.*",
+    re.I,
+)
+
+
+def load_top100_universe(cache_path: str = "state/top100.json") -> tuple[list[str], list[str]]:
+    """
+    Dynamically fetch & cache the real live Top 20 and Top 21-100 US-listed companies
+    by market cap from official Nasdaq screener API (refreshed every 24h).
+    Falls back cleanly to the curated Dec 2026 lists if Nasdaq API is unreachable.
+    """
+    if os.path.exists(cache_path):
+        age = time.time() - os.path.getmtime(cache_path)
+        if age < TOP100_CACHE_TTL_SECONDS:
+            try:
+                with open(cache_path, "r", encoding="utf-8") as f:
+                    cached = json.load(f)
+                t20 = cached.get("top20") or []
+                t80 = cached.get("top21_100") or []
+                if len(t20) == 20 and len(t80) >= 60:
+                    return list(t20), list(t80)
+            except Exception:
+                pass
+
+    try:
+        req = urllib.request.Request(
+            NASDAQ_SCREENER_URL,
+            headers={
+                "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)",
+                "Accept": "application/json",
+            },
+        )
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            rows = json.loads(resp.read().decode("utf-8")).get("data", {}).get("rows", [])
+
+        def _parse_mcap(raw: object) -> float:
+            try:
+                return float(str(raw or "0").replace(",", "").replace("$", ""))
+            except ValueError:
+                return 0.0
+
+        rows.sort(key=lambda r: _parse_mcap(r.get("marketCap")), reverse=True)
+
+        seen_companies: set[str] = set()
+        ranked: list[str] = []
+        for row in rows:
+            raw_sym = (row.get("symbol") or "").strip().upper()
+            name = (row.get("name") or "").strip()
+            mcap = _parse_mcap(row.get("marketCap"))
+            if not raw_sym or mcap <= 0 or "^" in raw_sym or raw_sym == "BRK/A":
+                continue
+            if _SKIP_INSTRUMENT_RE.search(name):
+                continue
+            sym = raw_sym.replace("/", "-")
+            base = re.sub(r"[^a-z0-9]+", " ", _CLASS_STRIP_RE.sub("", name).lower()).strip()
+            if base and base in seen_companies:
+                continue
+            if base:
+                seen_companies.add(base)
+            ranked.append(sym)
+            if len(ranked) >= 100:
+                break
+
+        if len(ranked) >= 90:
+            t20 = ranked[:20]
+            t80 = ranked[20:100]
+            parent = os.path.dirname(cache_path)
+            if parent:
+                os.makedirs(parent, exist_ok=True)
+            with open(cache_path, "w", encoding="utf-8") as f:
+                json.dump({"top20": t20, "top21_100": t80, "updated_at": time.time()}, f)
+            print(f"[universe] Refreshed live Top 100 by market cap (Top 5: {', '.join(t20[:5])}; #6-10: {', '.join(t20[5:10])}).")
+            return t20, t80
+    except Exception as exc:
+        print(f"[universe] Live Nasdaq Top-100 refresh failed ({exc}); using cached/fallback list.")
+
+    # Try stale cache before hardcoded fallback
+    if os.path.exists(cache_path):
+        try:
+            with open(cache_path, "r", encoding="utf-8") as f:
+                cached = json.load(f)
+            t20 = cached.get("top20") or []
+            t80 = cached.get("top21_100") or []
+            if len(t20) == 20 and len(t80) >= 60:
+                return list(t20), list(t80)
+        except Exception:
+            pass
+
+    return list(TOP_20_TICKERS), list(TOP_21_TO_100_TICKERS)
 
 
 @dataclass(frozen=True)
@@ -139,14 +242,21 @@ def fetch_ticker_headlines(
 
 def _fetch_screener_breakouts(
     exclude_tickers: set[str],
+    top20_pct: float,
+    top100_pct: float,
     min_move_pct: float,
     min_mcap_billions: float,
     min_volume: int = 200_000,
-) -> list[Quote]:
-    """Catch Moderna-style breakouts outside Top 100 via Yahoo day_gainers / day_losers."""
+) -> list[tuple[str, float, Quote]]:
+    """
+    Safety-net scanner on Yahoo day_gainers / day_losers with market-cap tiers:
+    - >= $500B mega-cap: triggers at top20_pct (default 7%) — catches brand-new mega-IPOs immediately!
+    - >= $120B large-cap: triggers at top100_pct (default 10%)
+    - >= $2B mid/large-cap: triggers at min_move_pct (default 20%) — Moderna-style breakouts
+    """
     if min_move_pct <= 0:
         return []
-    found: list[Quote] = []
+    found: list[tuple[str, float, Quote]] = []
     seen: set[str] = set()
     min_mcap = min_mcap_billions * 1_000_000_000
 
@@ -171,19 +281,37 @@ def _fetch_screener_breakouts(
             px = float(row.get("regularMarketPrice") or 0)
             prev = float(row.get("regularMarketPreviousClose") or 0)
 
-            if mcap < min_mcap or vol < min_volume or abs(chg) < min_move_pct or px < 1.0:
+            if mcap < min_mcap or vol < min_volume or px < 1.0:
+                continue
+
+            tier_label = ""
+            step = 8.0
+            if mcap >= 500_000_000_000 and abs(chg) >= top20_pct:
+                tier_label = "MEGA-CAP MOVER"
+                step = 5.0
+            elif mcap >= 120_000_000_000 and abs(chg) >= top100_pct:
+                tier_label = "LARGE-CAP MOVER"
+                step = 5.0
+            elif abs(chg) >= min_move_pct:
+                tier_label = "BIG-CAP BREAKOUT"
+                step = 8.0
+            else:
                 continue
 
             seen.add(sym)
             found.append(
-                Quote(
-                    ticker=sym,
-                    price=px,
-                    prev_close=prev if prev else (px / (1.0 + chg / 100.0)),
-                    change_pct=chg,
-                    session="Regular",
-                    volume=vol,
-                    company_name=str(row.get("shortName") or row.get("longName") or "").strip(),
+                (
+                    tier_label,
+                    step,
+                    Quote(
+                        ticker=sym,
+                        price=px,
+                        prev_close=prev if prev else (px / (1.0 + chg / 100.0)),
+                        change_pct=chg,
+                        session="Regular",
+                        volume=vol,
+                        company_name=str(row.get("shortName") or row.get("longName") or "").strip(),
+                    ),
                 )
             )
     return found
@@ -202,19 +330,24 @@ def scan_sudden_movers(
     gemini_model: str = "gemini-2.5-flash",
     custom_top20: list[str] | None = None,
     custom_top100: list[str] | None = None,
+    top100_cache_path: str = "state/top100.json",
 ) -> list[tuple[str, float, ScoredAlert]]:
     """
     Scan:
-    1. Top 20 US stocks (daily >=7% OR 30m flash >=4%)
-    2. Top 21-100 US stocks (daily >=10% OR 30m flash >=6%)
+    1. Live Top 20 US-listed stocks by market cap (daily >=7% OR 30m flash >=4%)
+    2. Live Top 21-100 US-listed stocks by market cap (daily >=10% OR 30m flash >=6%)
     3. Broad Market & Macro assets (SPY, QQQ, IWM, ^VIX, SMH, TLT, GLD, USO, BTC-USD)
-    4. Market-wide $2B+ breakouts (>=20%)
-
-    Returns list of (state_key_step_pct_info: category, re_alert_step_pct, ScoredAlert).
+    4. Market-cap-tiered Yahoo day_gainers/day_losers safety net ($500B+ >=7%, $120B+ >=10%, $2B+ >=20%)
     """
-    top20 = custom_top20 if custom_top20 else TOP_20_TICKERS
+    if custom_top20 and custom_top100:
+        top20, top21_100 = list(custom_top20), list(custom_top100)
+    else:
+        live_t20, live_t80 = load_top100_universe(top100_cache_path)
+        top20 = custom_top20 if custom_top20 else live_t20
+        top21_100 = custom_top100 if custom_top100 else live_t80
+
     top20_set = set(top20)
-    top21_100 = [t for t in (custom_top100 if custom_top100 else TOP_21_TO_100_TICKERS) if t not in top20_set]
+    top21_100 = [t for t in top21_100 if t not in top20_set]
     stock_symbols = list(dict.fromkeys(top20 + top21_100))
 
     macro_by_sym = {m.ticker: m for m in MACRO_ASSETS} if enable_macro else {}
@@ -284,19 +417,20 @@ def scan_sudden_movers(
             desc = f"Flash {q.change_30m_pct:+.1f}% in 30m (day {q.change_pct:+.1f}%)"
             triggered.append(("MARKET 30M FLASH", desc, macro.step_pct, macro.news_query, macro.label, q))
 
-    # 4. Market-wide Moderna-style breakout catch-all (>=20%, >=$2B mcap, >=200k vol)
+    # 4. Market-cap-tiered breakout safety net
     breakouts = _fetch_screener_breakouts(
         exclude_tickers=set(all_symbols),
+        top20_pct=top20_pct,
+        top100_pct=top100_pct,
         min_move_pct=big_mover_pct,
         min_mcap_billions=big_mover_min_mcap_b,
     )
-    for q in breakouts:
-        triggered.append(("BIG-CAP BREAKOUT", f"Daily {q.change_pct:+.1f}%", 8.0, "", q.company_name or q.ticker, q))
+    for tier_label, step, q in breakouts:
+        triggered.append((tier_label, f"Daily {q.change_pct:+.1f}%", step, "", q.company_name or q.ticker, q))
 
-    # Prioritize Macro shocks & Top 20 first, then magnitude
     def _sort_key(row: tuple[str, str, float, str, str, Quote]) -> tuple[int, float]:
         tier = row[0]
-        prio = 3 if tier.startswith("MARKET") else (2 if tier.startswith("TOP 20") else 1)
+        prio = 3 if tier.startswith("MARKET") else (2 if tier.startswith(("TOP 20", "MEGA-CAP")) else 1)
         return (prio, abs(row[5].change_pct))
 
     triggered.sort(key=_sort_key, reverse=True)
@@ -345,7 +479,7 @@ def scan_sudden_movers(
             ),
             tickers=[q.ticker],
             quote=q,
-            rule_score=8 if tier.startswith("MARKET") else (7 if tier.startswith("TOP 20") else 6),
+            rule_score=8 if tier.startswith("MARKET") else (7 if tier.startswith(("TOP 20", "MEGA-CAP")) else 6),
             ai_scored=False,
         )
 

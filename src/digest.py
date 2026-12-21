@@ -9,7 +9,7 @@ from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 
 from .market import HistoryMetrics, fetch_history_metrics
-from .movers import MACRO_ASSETS, TOP_20_TICKERS, TOP_21_TO_100_TICKERS, fetch_ticker_headlines
+from .movers import MACRO_ASSETS, fetch_ticker_headlines, load_top100_universe
 
 MACRO_SHORT_NAMES: dict[str, str] = {
     "SPY": "SPY",
@@ -102,8 +102,9 @@ def build_investment_digest(
     Scan Top 100 US stocks + Macro ETFs across 1W, 1M, 3M, and 52W-high drawdown.
     Formatted with compact mobile-friendly monospace tables and concise callouts.
     """
-    top20_set = set(TOP_20_TICKERS)
-    stock_symbols = list(dict.fromkeys(TOP_20_TICKERS + TOP_21_TO_100_TICKERS))
+    top20, top21_100 = load_top100_universe()
+    top20_set = set(top20)
+    stock_symbols = list(dict.fromkeys(top20 + top21_100))
     macro_symbols = [m.ticker for m in MACRO_ASSETS]
     all_symbols = list(dict.fromkeys(macro_symbols + stock_symbols))
 
