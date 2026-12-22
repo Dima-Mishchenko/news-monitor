@@ -14,6 +14,7 @@ from datetime import datetime, timezone
 
 from .feeds import NewsItem
 from .filter import ScoredAlert, refine_with_gemini
+from .gemini import GeminiRotator
 from .market import Quote, fetch_quote
 
 # Fallback Top 20 & Top 21-100 (Dec 2026 live market-cap order) used only if Nasdaq API is unavailable
@@ -327,8 +328,7 @@ def scan_sudden_movers(
     big_mover_pct: float = 20.0,
     big_mover_min_mcap_b: float = 2.0,
     enable_macro: bool = True,
-    gemini_api_key: str = "",
-    gemini_model: str = "gemini-2.5-flash",
+    gemini: GeminiRotator | None = None,
     custom_top20: list[str] | None = None,
     custom_top100: list[str] | None = None,
     top100_cache_path: str = "state/top100.json",
@@ -483,8 +483,8 @@ def scan_sudden_movers(
             ai_scored=False,
         )
 
-        if gemini_api_key and headlines:
-            refined = refine_with_gemini(alert, gemini_api_key, gemini_model)
+        if gemini and gemini.enabled and headlines:
+            refined = refine_with_gemini(alert, gemini)
             alert.headline_summary = refined.headline_summary or alert.headline_summary
             alert.why_it_matters = refined.why_it_matters or alert.why_it_matters
             alert.key_risk = refined.key_risk or alert.key_risk

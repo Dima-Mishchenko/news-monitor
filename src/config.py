@@ -3,6 +3,8 @@ from __future__ import annotations
 import os
 from dataclasses import dataclass, field
 
+from .gemini import parse_api_keys
+
 
 def _env_bool(name: str, default: bool = False) -> bool:
     val = os.getenv(name)
@@ -42,7 +44,7 @@ def _env_list(name: str) -> list[str]:
 class Config:
     telegram_bot_token: str = ""
     telegram_chat_id: str = ""
-    gemini_api_key: str = ""
+    gemini_api_keys: list[str] = field(default_factory=list)
     gemini_model: str = "gemini-2.5-flash"
     finnhub_api_key: str = ""
     sec_user_agent: str = "StockCatalystRadar contact@catalystradar.app"
@@ -79,7 +81,10 @@ class Config:
         return cls(
             telegram_bot_token=os.getenv("TELEGRAM_BOT_TOKEN", "").strip(),
             telegram_chat_id=os.getenv("TELEGRAM_CHAT_ID", "").strip(),
-            gemini_api_key=os.getenv("GEMINI_API_KEY", "").strip(),
+            gemini_api_keys=parse_api_keys(
+                os.getenv("GEMINI_API_KEYS", ""),
+                os.getenv("GEMINI_API_KEY", ""),
+            ),
             gemini_model=os.getenv("GEMINI_MODEL", "gemini-2.5-flash").strip() or "gemini-2.5-flash",
             finnhub_api_key=os.getenv("FINNHUB_API_KEY", "").strip(),
             sec_user_agent=os.getenv(

@@ -9,6 +9,7 @@ from .config import Config
 from .digest import build_investment_digest
 from .feeds import NewsItem, fetch_all_news
 from .filter import ScoredAlert, refine_with_gemini, rule_evaluate
+from .gemini import GeminiRotator
 from .market import Quote, fetch_quote
 from .movers import scan_sudden_movers
 from .state import StateStore
@@ -188,6 +189,10 @@ def run_poll(cfg: Config) -> int:
     tickers.load()
     print(f"[tickers] Loaded {len(tickers.by_ticker)} SEC-listed US tickers.")
 
+    gemini = GeminiRotator(cfg.gemini_api_keys, cfg.gemini_model)
+    if gemini.enabled:
+        print(f"[gemini] Enabled with {len(cfg.gemini_api_keys)} rotating key(s) ({cfg.gemini_model}).")
+
     state = StateStore(cfg.state_path)
     state.load()
 
@@ -268,9 +273,9 @@ def run_poll(cfg: Config) -> int:
             )
             continue
 
-        # Optional Stage-2 Gemini AI classification
-        if cfg.gemini_api_key:
-            scored = refine_with_gemini(scored, cfg.gemini_api_key, cfg.gemini_model)
+        # Optional Stage-2 Gemini AI classification (auto-rotates through GEMINI_API_KEYS)
+        if gemini.enabled:
+            scored = refine_with_gemini(scored, gemini)
 
         if IMPACT_RANK.get(scored.impact, 0) < min_rank:
             print(
@@ -298,8 +303,7 @@ def run_poll(cfg: Config) -> int:
             big_mover_pct=cfg.big_mover_pct,
             big_mover_min_mcap_b=cfg.big_mover_min_mcap_b,
             enable_macro=cfg.enable_macro_scanner,
-            gemini_api_key=cfg.gemini_api_key,
-            gemini_model=cfg.gemini_model,
+            gemini=gemini,
         )
         for _tier, step_pct, mover_alert in movers:
             sym = mover_alert.tickers[0] if mover_alert.tickers else ""
@@ -360,10 +364,10 @@ def run_poll(cfg: Config) -> int:
 
 
 def run_digest(cfg: Config, *, force: bool = False) -> int:
+    gemini = GeminiRotator(cfg.gemini_api_keys, cfg.gemini_model)
     msg, stats = build_investment_digest(
         tz_name=cfg.timezone,
-        gemini_api_key=cfg.gemini_api_key,
-        gemini_model=cfg.gemini_model,
+        gemini=gemini,
         force=force or cfg.digest_always_send,
     )
     print(f"[digest] Stats: {stats}")

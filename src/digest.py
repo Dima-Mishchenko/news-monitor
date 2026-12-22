@@ -1,13 +1,11 @@
 from __future__ import annotations
 
 import html
-import json
-import urllib.parse
-import urllib.request
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 
+from .gemini import GeminiRotator
 from .market import HistoryMetrics, fetch_history_metrics
 from .movers import MACRO_ASSETS, fetch_ticker_headlines, load_top100_universe
 
@@ -24,8 +22,8 @@ MACRO_SHORT_NAMES: dict[str, str] = {
 }
 
 
-def _gemini_digest_takeaway(summary_text: str, api_key: str, model: str) -> str:
-    if not api_key:
+def _gemini_digest_takeaway(summary_text: str, gemini: GeminiRotator | None) -> str:
+    if not gemini or not gemini.enabled:
         return ""
     prompt = (
         "You are a concise equity & macro investment strategist. Given today's multi-week/monthly market "
@@ -34,33 +32,7 @@ def _gemini_digest_takeaway(summary_text: str, api_key: str, model: str) -> str:
         "No fluff, no markdown bullets, plain text only.\n\n"
         + summary_text
     )
-    url = (
-        f"https://generativelanguage.googleapis.com/v1beta/models/"
-        f"{urllib.parse.quote(model)}:generateContent?key={urllib.parse.quote(api_key)}"
-    )
-    payload = {
-        "contents": [{"role": "user", "parts": [{"text": prompt}]}],
-        "generationConfig": {"temperature": 0.2, "maxOutputTokens": 180},
-    }
-    req = urllib.request.Request(
-        url,
-        data=json.dumps(payload).encode("utf-8"),
-        headers={"Content-Type": "application/json"},
-        method="POST",
-    )
-    try:
-        with urllib.request.urlopen(req, timeout=20) as resp:
-            body = json.loads(resp.read().decode("utf-8"))
-        return (
-            body.get("candidates", [{}])[0]
-            .get("content", {})
-            .get("parts", [{}])[0]
-            .get("text", "")
-            .strip()
-        )
-    except Exception as exc:
-        print(f"[digest] Gemini takeaway skipped ({exc})")
-        return ""
+    return gemini.generate(prompt, temperature=0.2, max_output_tokens=180) or ""
 
 
 def _fmt_price_compact(px: float) -> str:
@@ -94,8 +66,7 @@ def _table(headers: tuple[str, ...], rows: list[tuple[str, ...]], widths: tuple[
 def build_investment_digest(
     *,
     tz_name: str = "Asia/Bangkok",
-    gemini_api_key: str = "",
-    gemini_model: str = "gemini-2.5-flash",
+    gemini: GeminiRotator | None = None,
     force: bool = False,
 ) -> tuple[str | None, dict[str, int]]:
     """
@@ -194,7 +165,7 @@ def build_investment_digest(
 
     # Highlight Callout Box (AI takeaway if Gemini key set, else crisp auto-highlights)
     highlights: list[str] = []
-    if gemini_api_key:
+    if gemini and gemini.enabled:
         plain_summary = (
             "Macro: "
             + ", ".join(f"{m.ticker} 1W {m.chg_1w_pct:+.1f}% 1M {m.chg_1m_pct:+.1f}% 52W {m.drawdown_52w_pct:+.1f}%" for m in macro_rows)
@@ -205,7 +176,7 @@ def build_investment_digest(
             + "\nMomentum: "
             + ", ".join(f"{m.ticker} 1W {m.chg_1w_pct:+.1f}% 1M {m.chg_1m_pct:+.1f}%" for _, m in momentum[:5])
         )
-        takeaway = _gemini_digest_takeaway(plain_summary, gemini_api_key, gemini_model)
+        takeaway = _gemini_digest_takeaway(plain_summary, gemini)
         if takeaway:
             highlights.append(html.escape(takeaway))
 

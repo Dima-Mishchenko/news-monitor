@@ -58,7 +58,7 @@ Hard noise filters automatically drop class-action law firm spam, routine divide
 2. In your GitHub repo, go to **Settings → Secrets and variables → Actions → Secrets** and add:
    - `TELEGRAM_BOT_TOKEN` *(required)*
    - `TELEGRAM_CHAT_ID` *(required)*
-   - `GEMINI_API_KEY` *(optional, recommended)*
+   - `GEMINI_API_KEYS` *(optional, recommended — comma-separated list or JSON array of Gemini keys; rotates automatically on quota/errors)*
    - `FINNHUB_API_KEY` *(optional)*
 3. *(Optional)* Under **Settings → Secrets and variables → Actions → Variables**, you can customize:
    - `MIN_IMPACT`: `HIGH` *(default)* or `MEDIUM`

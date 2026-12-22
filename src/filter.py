@@ -2,12 +2,10 @@ from __future__ import annotations
 
 import json
 import re
-import urllib.error
-import urllib.parse
-import urllib.request
 from dataclasses import dataclass, field
 
 from .feeds import NewsItem
+from .gemini import GeminiRotator
 from .market import Quote
 
 # ---------------------------------------------------------------------------
@@ -379,11 +377,10 @@ Analyze this news item and respond ONLY with valid JSON matching this exact sche
 
 def refine_with_gemini(
     candidate: ScoredAlert,
-    api_key: str,
-    model: str = "gemini-2.5-flash",
+    gemini: GeminiRotator | None,
 ) -> ScoredAlert:
-    """Optionally score & summarize a Stage-1 candidate using Gemini free tier."""
-    if not api_key:
+    """Optionally score & summarize a Stage-1 candidate using rotating Gemini API keys."""
+    if not gemini or not gemini.enabled:
         return candidate
 
     quote_line = "No live quote available."
@@ -403,46 +400,21 @@ def refine_with_gemini(
         f"Summary: {candidate.item.summary[:900]}\n"
     )
 
-    url = (
-        f"https://generativelanguage.googleapis.com/v1beta/models/"
-        f"{urllib.parse.quote(model)}:generateContent?key={urllib.parse.quote(api_key)}"
+    text = gemini.generate(
+        GEMINI_PROMPT + "\n\n---\n" + user_content,
+        temperature=0.1,
+        max_output_tokens=350,
+        json_mode=True,
     )
-    payload = {
-        "contents": [
-            {
-                "role": "user",
-                "parts": [{"text": GEMINI_PROMPT + "\n\n---\n" + user_content}],
-            }
-        ],
-        "generationConfig": {
-            "temperature": 0.1,
-            "responseMimeType": "application/json",
-            "maxOutputTokens": 350,
-        },
-    }
-
-    req = urllib.request.Request(
-        url,
-        data=json.dumps(payload).encode("utf-8"),
-        headers={"Content-Type": "application/json"},
-        method="POST",
-    )
+    if not text:
+        return candidate
 
     try:
-        with urllib.request.urlopen(req, timeout=20) as resp:
-            body = json.loads(resp.read().decode("utf-8"))
-        text = (
-            body.get("candidates", [{}])[0]
-            .get("content", {})
-            .get("parts", [{}])[0]
-            .get("text", "")
-            .strip()
-        )
         if text.startswith("```"):
             text = re.sub(r"^```(?:json)?\s*|\s*```$", "", text, flags=re.S).strip()
         parsed = json.loads(text)
-    except (urllib.error.URLError, json.JSONDecodeError, KeyError, IndexError, TimeoutError) as exc:
-        print(f"[gemini] Falling back to rule score ({exc})")
+    except json.JSONDecodeError as exc:
+        print(f"[gemini] Invalid JSON response ({exc}); falling back to rule score.")
         return candidate
 
     impact = str(parsed.get("impact", candidate.impact)).strip().upper()
