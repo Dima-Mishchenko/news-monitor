@@ -58,7 +58,7 @@ class Config:
     big_mover_min_mcap_b: float = 2.0
     mover_step_pct: float = 5.0  # re-alert same stock only if it moves another >=5%
     digest_always_send: bool = False
-    max_item_age_minutes: int = 90
+    max_item_age_minutes: int = 480
     max_alerts_per_run: int = 8
     timezone: str = "Asia/Bangkok"
     state_path: str = "state/seen.json"
@@ -98,7 +98,7 @@ class Config:
             big_mover_min_mcap_b=_env_float("BIG_MOVER_MIN_MCAP_B", 2.0),
             mover_step_pct=_env_float("MOVER_STEP_PCT", 5.0),
             digest_always_send=_env_bool("DIGEST_ALWAYS_SEND", False),
-            max_item_age_minutes=_env_int("MAX_ITEM_AGE_MINUTES", 90),
+            max_item_age_minutes=_env_int("MAX_ITEM_AGE_MINUTES", 480),
             max_alerts_per_run=_env_int("MAX_ALERTS_PER_RUN", 8),
             timezone=os.getenv("TIMEZONE", "Asia/Bangkok").strip() or "Asia/Bangkok",
             state_path=os.getenv("STATE_PATH", "state/seen.json").strip() or "state/seen.json",

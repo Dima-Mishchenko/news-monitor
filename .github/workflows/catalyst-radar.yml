@@ -63,7 +63,7 @@ jobs:
           BIG_MOVER_PCT: ${{ vars.BIG_MOVER_PCT || '20.0' }}
           TIMEZONE: ${{ vars.TIMEZONE || 'Asia/Bangkok' }}
           WATCHLIST: ${{ vars.WATCHLIST || '' }}
-          MAX_ITEM_AGE_MINUTES: ${{ vars.MAX_ITEM_AGE_MINUTES || '90' }}
+          MAX_ITEM_AGE_MINUTES: ${{ vars.MAX_ITEM_AGE_MINUTES || '480' }}
         run: |
           if [ "${{ inputs.test_telegram }}" = "true" ]; then
             python3 -m src.main --test-telegram

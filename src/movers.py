@@ -163,7 +163,8 @@ MACRO_ASSETS: list[MacroAsset] = [
 _TAG_RE = re.compile(r"<[^>]+>")
 _WS_RE = re.compile(r"\s+")
 _JUNK_HEADLINE_RE = re.compile(
-    r"stock\s+price,\s*news,\s*quote|quote\s+comparison|\b(?:put|call)\s*\([A-Z]{1,5}\d{6}[PC]\d+\)",
+    r"stock\s+price,\s*news,\s*quote|stock\s+price\s+today|quotes?\s*&\s*news|quote\s+comparison|"
+    r"META_TITLE_QUOTE|\b(?:put|call)\s*\([A-Z]{1,5}\d{6}[PC]\d+\)",
     re.I,
 )
 
@@ -448,12 +449,15 @@ def scan_sudden_movers(
 
         if headlines:
             news_context = " | ".join(h[0] for h in headlines[:2])
-            why = f"Latest headline: {headlines[0][0]}"
-            if len(headlines) > 1:
-                why += f" — Also: {headlines[1][0]}"
+            clean_bullets = []
+            for h_title, _ in headlines[:2]:
+                # Trim noisy trailing " - Publisher" for cleaner mobile bullets
+                short_h = re.sub(r"\s+[-–—]\s+[A-Za-z0-9 .!']{2,28}$", "", h_title).strip()
+                clean_bullets.append(f"• {short_h or h_title}")
+            why = "\n".join(clean_bullets)
         else:
             news_context = f"{display_name} ({q.ticker}): {trigger_desc} during {q.session}."
-            why = f"{trigger_desc} during {q.session}. No major wire headline indexed yet."
+            why = f"• {trigger_desc} ({q.session}) — no major headline indexed yet."
 
         item = NewsItem(
             id=f"mover:{q.ticker}:{now.strftime('%Y-%m-%d')}",
@@ -472,11 +476,7 @@ def scan_sudden_movers(
             category=tier,
             headline_summary=f"{display_name} {direction} — {trigger_desc}",
             why_it_matters=why,
-            key_risk=(
-                "Broad macro moves can whip-saw around Fed/data releases — watch follow-through and bond yields."
-                if tier.startswith("MARKET")
-                else "Sharp moves can be driven by earnings, guidance, macro shock, or thin extended-hours liquidity."
-            ),
+            key_risk="",
             tickers=[q.ticker],
             quote=q,
             rule_score=8 if tier.startswith("MARKET") else (7 if tier.startswith(("TOP 20", "MEGA-CAP")) else 6),

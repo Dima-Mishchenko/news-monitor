@@ -220,13 +220,16 @@ def run_poll(cfg: Config) -> int:
         return quote_cache[symbol]
 
     candidates: list[ScoredAlert] = []
+    batch_seen_titles: set[str] = set()
     skipped_seen = 0
     skipped_old = 0
 
     for item in items:
-        if state.is_seen(item.id, item.title):
+        norm_title = item.title.strip().lower()
+        if state.is_seen(item.id, item.title) or norm_title in batch_seen_titles:
             skipped_seen += 1
             continue
+        batch_seen_titles.add(norm_title)
 
         # Mark seen regardless so we don't re-process on the next 5-minute poll
         if not cfg.dry_run:

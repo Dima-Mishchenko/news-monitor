@@ -22,64 +22,113 @@ def _format_local_time(dt: datetime, tz_name: str) -> str:
     now = datetime.now(timezone.utc)
     delta_min = max(0, int((now - dt.astimezone(timezone.utc)).total_seconds() // 60))
     if delta_min < 1:
-        ago = "just now"
+        ago = "now"
     elif delta_min < 60:
         ago = f"{delta_min}m ago"
     else:
-        ago = f"{delta_min // 60}h {delta_min % 60}m ago"
+        ago = f"{delta_min // 60}h ago"
 
     return f"{local_dt.strftime('%H:%M')} {tz_abbr} ({ago})"
 
 
+def _short_company_name(name: str) -> str:
+    """Trim noisy corporate suffixes for cleaner mobile display."""
+    cleaned = name.strip()
+    for suffix in (
+        ", Inc.", " Inc.", ", Inc", " Inc", ", Corp.", " Corp.", " Corporation",
+        ", Ltd.", " Ltd.", " Limited", " Holdings", ", PBC", " PBC", " PLC", " plc",
+    ):
+        if cleaned.endswith(suffix):
+            cleaned = cleaned[: -len(suffix)].strip()
+    return cleaned
+
+
+def _pretty_category(cat: str) -> str:
+    return cat.replace("_", " ").title().replace("Fda", "FDA").replace("M&A", "M&A").replace("30M", "30m").replace("Sec 8-K", "SEC 8-K")
+
+
 def format_alert_html(alert: ScoredAlert, tz_name: str = "Asia/Bangkok") -> str:
-    badge = "🔴" if alert.impact == "HIGH" else "🟠"
-    impact_label = html.escape(alert.impact)
-    category_label = html.escape(alert.category)
+    """
+    Clean, mobile-first Telegram HTML layout:
+    - Line 1: Direction/icon + Ticker + % Move + Price (instantly scannable)
+    - Line 2: Quiet metadata (Company · Vol · Session or Category)
+    - Body: Bold headline (for news) + compact <blockquote> context
+    - Footer: Single compact line (Tag/Source · Time · clickable Read link)
+    """
+    is_mover = alert.item.id.startswith("mover:")
+    q = alert.quote
+    tickers = alert.tickers[:3]
+    ticker_str = " ".join(f"${html.escape(t)}" for t in tickers)
+    raw_company = alert.item.company_name or (q.company_name if q else "")
+    company = _short_company_name(raw_company)
+    cat_pretty = html.escape(_pretty_category(alert.category))
 
-    ticker_str = " ".join(f"${html.escape(t)}" for t in alert.tickers[:3])
-    company = alert.item.company_name or (alert.quote.company_name if alert.quote else "")
-    if ticker_str and company:
-        header_line = f"<b>{ticker_str}</b> — {html.escape(company)}"
-    elif ticker_str:
-        header_line = f"<b>{ticker_str}</b>"
-    elif company:
-        header_line = f"<b>{html.escape(company)}</b>"
+    lines: list[str] = []
+
+    if is_mover and q is not None:
+        # ── PRICE MOVER / MACRO SHOCK CARD ──
+        icon = "📈" if q.change_pct >= 0 else "📉"
+        if alert.category.startswith("MARKET"):
+            icon = "🌍"
+        pct_str = f"{q.change_pct:+.1f}%"
+        if "30M" in alert.category and q.change_30m_pct is not None:
+            pct_str = f"{q.change_30m_pct:+.1f}% (30m) · Day {q.change_pct:+.1f}%"
+
+        lines.append(f"{icon} <b>{ticker_str}  {pct_str}</b>  (${q.price:,.2f})")
+
+        meta_parts = [p for p in [company, f"Vol {format_volume(q.volume)}" if q.volume else "", q.session] if p]
+        if meta_parts:
+            lines.append(f"<i>{html.escape(' · '.join(meta_parts))}</i>")
+
+        if alert.why_it_matters:
+            body_lines = [html.escape(ln.strip()) for ln in alert.why_it_matters.splitlines() if ln.strip()]
+            lines.append("<blockquote>" + "\n".join(body_lines) + "</blockquote>")
+
+        if alert.key_risk and alert.ai_scored:
+            lines.append(f"⚠️ <i>{html.escape(alert.key_risk)}</i>")
+
+        time_str = _format_local_time(alert.item.published_at, tz_name)
+        footer_parts = [f"🏷 {cat_pretty}", html.escape(time_str)]
+        if alert.item.url:
+            footer_parts.append(f'🔗 <a href="{html.escape(alert.item.url, quote=True)}">Read</a>')
+        lines.append(" · ".join(footer_parts))
+        return "\n".join(lines)
+
+    # ── BREAKING NEWS / CATALYST CARD ──
+    if alert.category == "MACRO / POLICY" and not tickers:
+        lines.append("🌍 <b>MACRO / POLICY</b>")
     else:
-        header_line = "<b>Market Catalyst</b>"
+        icon = "🔴" if alert.impact == "HIGH" else "🟠"
+        if ticker_str and q is not None:
+            session_part = f" · {html.escape(q.session)}" if q.session != "Regular" else ""
+            lines.append(
+                f"{icon} <b>{ticker_str}  {q.change_pct:+.1f}%</b>  (${q.price:,.2f}{session_part})"
+            )
+            meta = [p for p in [company, _pretty_category(alert.category)] if p]
+            if meta:
+                lines.append(f"<i>{html.escape(' · '.join(meta))}</i>")
+        elif ticker_str:
+            lines.append(f"{icon} <b>{ticker_str}</b> · <i>{cat_pretty}</i>")
+            if company:
+                lines.append(f"<i>{html.escape(company)}</i>")
+        else:
+            lines.append(f"{icon} <b>{cat_pretty}</b>")
 
-    headline = html.escape(alert.headline_summary)
-    why = html.escape(alert.why_it_matters)
-    risk = html.escape(alert.key_risk)
+    lines.append("")
+    lines.append(f"<b>{html.escape(alert.headline_summary)}</b>")
 
-    lines = [
-        f"{badge} <b>{impact_label} IMPACT · {category_label}</b>",
-        header_line,
-        "",
-        f"<b>{headline}</b>",
-        why,
-    ]
+    if alert.why_it_matters:
+        lines.append(f"<blockquote>{html.escape(alert.why_it_matters)}</blockquote>")
 
-    if risk:
-        lines.extend(["", f"⚠️ <i>Risk:</i> {risk}"])
-
-    if alert.quote:
-        q = alert.quote
-        arrow = "📈" if q.change_pct >= 0 else "📉"
-        vol_str = format_volume(q.volume)
-        vol_part = f" · Vol {vol_str}" if vol_str else ""
-        lines.append(
-            f"{arrow} <b>${q.price:.2f}</b> ({q.change_pct:+.1f}% vs ${q.prev_close:.2f} prev close · "
-            f"{html.escape(q.session)}){vol_part}"
-        )
+    if alert.key_risk and alert.ai_scored:
+        lines.append(f"⚠️ <i>{html.escape(alert.key_risk)}</i>")
 
     time_str = _format_local_time(alert.item.published_at, tz_name)
-    source_str = html.escape(alert.item.source)
-    ai_tag = " · AI" if alert.ai_scored else ""
-    lines.append(f"🕒 {html.escape(time_str)} · {source_str}{ai_tag}")
-
+    source_str = html.escape(alert.item.source) + (" · AI" if alert.ai_scored else "")
+    footer_parts = [f"🕒 {html.escape(time_str)}", source_str]
     if alert.item.url:
-        safe_url = html.escape(alert.item.url, quote=True)
-        lines.append(f'🔗 <a href="{safe_url}">Read full release</a>')
+        footer_parts.append(f'🔗 <a href="{html.escape(alert.item.url, quote=True)}">Read</a>')
+    lines.append(" · ".join(footer_parts))
 
     return "\n".join(lines)
 

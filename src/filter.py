@@ -11,7 +11,7 @@ from .feeds import NewsItem
 from .market import Quote
 
 # ---------------------------------------------------------------------------
-# Stage 1: Hard noise exclusions (drop junk before scoring or calling AI)
+# Stage 1: Hard noise exclusions (drop PR spam & opinion/clickbait articles)
 # ---------------------------------------------------------------------------
 NOISE_PATTERNS: list[re.Pattern[str]] = [
     re.compile(r"\bclass\s+action\b", re.I),
@@ -37,13 +37,42 @@ NOISE_PATTERNS: list[re.Pattern[str]] = [
     re.compile(r"\bannounces\s+(?:closing|pricing)\s+of\b.{0,40}\b(?:public\s+offering|notes|bonds|senior\s+notes)\b", re.I),
     re.compile(r"\bannual\s+meeting\s+of\s+(?:stockholders|shareholders)\b", re.I),
     re.compile(r"\bwebinar\b|\bpodcast\b|\bwhite\s+paper\b|\bebook\b", re.I),
+    # Journalism opinion / personal finance / clickbait fluff
+    re.compile(r"^(?:opinion|commentary|analysis|watch|cramer|jim\s+cramer)\b", re.I),
+    re.compile(r"\b(?:should\s+you\s+buy|stocks\s+to\s+buy|how\s+to\s+retire|personal\s+finance|best\s+credit\s+cards|homeowners\s+should\s+do|person\s+of\s+the\s+year|year\s+in\s+review|my\s+top\s+\d+\s+stocks)\b", re.I),
+    re.compile(r"\b(?:why\s+four\s+trading\s+days|santa\s+claus\s+rally|prediction[s]?\s+for\s+20\d\d)\b", re.I),
 ]
 
+JOURNALISM_SOURCES = {"CNBC Top", "CNBC Markets", "CNBC Tech", "MarketWatch", "Seeking Alpha"}
+
 # ---------------------------------------------------------------------------
-# Stage 1: Catalyst rules covering the 7 high-impact categories
+# Stage 1: Catalyst rules (corporate catalysts + macro/policy/geopolitical shocks)
 # Each rule: (category, weight, regex)
 # ---------------------------------------------------------------------------
 CATALYST_RULES: list[tuple[str, int, re.Pattern[str]]] = [
+    # 0. Macro, Central Banks, Policy & Geopolitical Market Shocks
+    (
+        "MACRO / POLICY",
+        5,
+        re.compile(
+            r"\b(?:(?:fed|federal\s+reserve|ecb|european\s+central\s+bank|boj|bank\s+of\s+japan|bank\s+of\s+england|pboc|japan|china)\b.{0,60}\b(?:raises\s+rates|cuts\s+rates|rate\s+hike|rate\s+cut|emergency\s+rate|surprise\s+hold|hikes\s+rates|slashes\s+rates)|"
+            r"(?:house|senate|congress|white\s+house|trump|u\.?s\.?|china|eu)\b.{0,70}\b(?:export\s+controls|tariffs?\s+on|bans?\s+(?:chips?|ai|exports?|imports?)|sanctions?\s+on|passes\s+bill\b.{0,40}\b(?:export|chip|ai|tariff|tax|energy|crypto))|"
+            r"(?:cpi|inflation|pce|payrolls|jobs\s+report|gdp)\b.{0,55}\b(?:surges|jumps|plunges|beats|misses|hotter\s+than|cooler\s+than|recession)|"
+            r"opec\+?\b.{0,50}\b(?:cuts?\s+output|boosts?\s+output|slashes\s+production|supply\s+cut))\b",
+            re.I,
+        ),
+    ),
+    (
+        "MACRO / POLICY",
+        4,
+        re.compile(
+            r"\b(?:chip\s+stocks\s+(?:fall|plunge|tumble|surge|rally)|"
+            r"treasury\s+yields?\s+(?:surge|plunge|spike|soar)|"
+            r"bond\s+yields?\s+(?:hit|surge|plunge|record[- ]low|record[- ]high)|"
+            r"government\s+shutdown|debt\s+ceiling|trade\s+war|retaliatory\s+tariffs)\b",
+            re.I,
+        ),
+    ),
     # 1. Clinical Trials & FDA
     (
         "CLINICAL / FDA",
@@ -60,7 +89,7 @@ CATALYST_RULES: list[tuple[str, int, re.Pattern[str]]] = [
         5,
         re.compile(
             r"\b(?:u\.?s\.?\s+)?fda\s+(?:approves|approved|approval|grants\s+(?:full\s+|accelerated\s+|breakthrough\s+therapy|priority\s+review|fast\s+track)|"
-            r"clears|clearance|authorizes|authorization)\b",
+            r"clears|clearance|authorizes|authorization|rejects|halts)\b",
             re.I,
         ),
     ),
@@ -90,9 +119,9 @@ CATALYST_RULES: list[tuple[str, int, re.Pattern[str]]] = [
         re.compile(
             r"\b(?:definitive\s+(?:merger\s+)?agreement\s+to\s+(?:acquire|be\s+acquired|merge)|"
             r"agrees\s+to\s+(?:acquire|be\s+acquired|buy)|"
-            r"to\s+(?:acquire|be\s+acquired\s+by)\b.{0,80}\b(?:\$\d|billion|million|per\s+share|all-cash)|"
+            r"to\s+(?:acquire|be\s+acquired\s+by|buy)\b.{0,80}\b(?:\$\d|billion|million|per\s+share|all-cash)|"
             r"tender\s+offer\s+to\s+acquire|unsolicited\s+(?:proposal|offer|bid)\s+to\s+acquire|"
-            r"going[- ]private\s+transaction|take[- ]private)\b",
+            r"going[- ]private\s+transaction|take[- ]private|in\s+talks\s+to\s+(?:acquire|buy|merge))\b",
             re.I,
         ),
     ),
@@ -105,33 +134,33 @@ CATALYST_RULES: list[tuple[str, int, re.Pattern[str]]] = [
             re.I,
         ),
     ),
-    # 3. Earnings Beats & Guidance Raises
+    # 3. Earnings Beats & Guidance Raises / Cuts
+    (
+        "EARNINGS / GUIDANCE",
+        5,
+        re.compile(
+            r"\b(?:raises|increases|lifts|hikes|slashes|cuts|withdraws)\s+(?:full[- ]year|annual|fy\s*\d{2,4}|20\d{2}|revenue|earnings|eps|ebitda|profit)\s+(?:guidance|outlook|forecast)|"
+            r"(?:beats|tops|crushes|surpasses|misses)\s+(?:q[1-4]\s+)?(?:revenue|earnings|eps|estimates|expectations)\b.{0,50}\b(?:raises|cuts|surges|plunges|jumps|tumbles|guidance)\b",
+            re.I,
+        ),
+    ),
     (
         "EARNINGS / GUIDANCE",
         4,
         re.compile(
-            r"\b(?:raises|increases|lifts|hikes)\s+(?:full[- ]year|annual|fy\s*\d{2,4}|20\d{2}|revenue|earnings|eps|ebitda|profit)\s+(?:guidance|outlook|forecast)|"
-            r"preliminary\b.{0,50}\b(?:exceed|above|beats|record\s+revenue)|"
-            r"(?:beats|tops|crushes|surpasses)\s+(?:q[1-4]\s+)?(?:revenue|earnings|eps|estimates|expectations)\b",
+            r"\b(?:preliminary\b.{0,50}\b(?:exceed|above|beats|record\s+revenue)|"
+            r"(?:beats|tops|crushes|surpasses)\s+(?:q[1-4]\s+)?(?:revenue|earnings|eps|estimates|expectations)|"
+            r"stock\s+(?:surges|plunges|tumbles|soars|sinks)\s+\d+%)\b",
             re.I,
         ),
     ),
-    (
-        "EARNINGS / GUIDANCE",
-        3,
-        re.compile(
-            r"\b(?:cuts|lowers|slashes|withdraws)\s+(?:full[- ]year|annual|fy\s*\d{2,4}|20\d{2}|revenue|earnings)\s+(?:guidance|outlook)|"
-            r"record\s+(?:quarterly|annual|full[- ]year)\s+(?:revenue|net\s+income|orders|backlog)\b",
-            re.I,
-        ),
-    ),
-    # 4. Major Commercial & Government Contracts
+    # 4. Major Commercial & Government Contracts / Partnerships
     (
         "MAJOR CONTRACT",
         4,
         re.compile(
-            r"\b(?:awarded|wins|secures|signs)\b.{0,70}\b(?:\$\d+(?:\.\d+)?\s*(?:billion|million|b|m)\b.{0,40}\b(?:contract|agreement|award|order|deal)|"
-            r"(?:multi[- ]year|billion[- ]dollar)\s+(?:contract|supply\s+agreement|partnership|deal)|"
+            r"\b(?:awarded|wins|secures|signs|inks)\b.{0,70}\b(?:\$\d+(?:\.\d+)?\s*(?:billion|million|b|m)\b.{0,40}\b(?:contract|agreement|award|order|deal|pact)|"
+            r"(?:multi[- ]year|billion[- ]dollar)\s+(?:contract|supply\s+agreement|partnership|deal|pact)|"
             r"(?:u\.?s\.?\s+army|u\.?s\.?\s+navy|u\.?s\.?\s+air\s+force|department\s+of\s+defense|pentagon|dod|nasa|barda|darpa)\s+contract)\b",
             re.I,
         ),
@@ -145,7 +174,7 @@ CATALYST_RULES: list[tuple[str, int, re.Pattern[str]]] = [
             re.I,
         ),
     ),
-    # 5. Technological Breakthroughs
+    # 5. Technological Breakthroughs / Major Product Shocks
     (
         "TECH BREAKTHROUGH",
         3,
@@ -159,12 +188,12 @@ CATALYST_RULES: list[tuple[str, int, re.Pattern[str]]] = [
     # 6. Regulatory & Legal Decisions
     (
         "REGULATORY / LEGAL",
-        4,
+        5,
         re.compile(
-            r"\b(?:antitrust\s+(?:clearance|approval)|ftc\s+(?:clears|approves|closes\s+investigation)|"
-            r"doj\s+(?:clears|approves|closes\s+investigation)|"
+            r"\b(?:antitrust\s+(?:clearance|approval|lawsuit|ruling|breakup)|ftc\s+(?:clears|approves|sues|blocks|closes\s+investigation)|"
+            r"doj\s+(?:clears|approves|sues|blocks|closes\s+investigation)|"
             r"patent\s+(?:victory|ruling|verdict|injunction)|"
-            r"sec\s+(?:closes|ends|terminates)\s+investigation|"
+            r"sec\s+(?:closes|ends|terminates|charges|sues)\b|"
             r"export\s+(?:license|approval|restrictions\s+lifted)|"
             r"wins\s+\$\d+(?:\.\d+)?\s*(?:million|billion)\s+(?:verdict|award|settlement))\b",
             re.I,
@@ -193,7 +222,7 @@ class ScoredAlert:
     category: str
     headline_summary: str
     why_it_matters: str
-    key_risk: str
+    key_risk: str = ""
     tickers: list[str] = field(default_factory=list)
     quote: Quote | None = None
     rule_score: int = 0
@@ -216,7 +245,7 @@ def rule_evaluate(
 
     in_watchlist = any(t in watchlist for t in item.tickers)
 
-    # Special handling for SEC 8-K (titles contain item codes, not prose headlines)
+    # Special handling for SEC 8-K
     if item.source == "SEC 8-K":
         rare_items = {"1.03", "2.01", "4.02", "5.01"}
         has_rare = any(code in rare_items for code in item.raw_items)
@@ -226,7 +255,7 @@ def rule_evaluate(
 
         score = 5 if (has_rare or (quote is not None and abs(quote.change_pct) >= 10.0)) else 4
         impact = "HIGH" if score >= 5 else "MEDIUM"
-        cat = "SEC 8-K MATERIAL EVENT"
+        cat = "SEC 8-K FILING"
         if "2.01" in item.raw_items:
             cat = "M&A / TAKEOVER"
         elif "2.02" in item.raw_items:
@@ -234,23 +263,20 @@ def rule_evaluate(
         elif "1.03" in item.raw_items or "4.02" in item.raw_items:
             cat = "REGULATORY / LEGAL"
 
-        move_note = ""
-        if quote is not None:
-            move_note = f" Stock is moving {quote.change_pct:+.1f}% ({quote.session})."
+        items_part = item.title.split("files 8-K:", 1)[-1].strip() if "files 8-K:" in item.title else item.title
         return ScoredAlert(
             item=item,
             impact=impact,
             category=cat,
-            headline_summary=item.title,
-            why_it_matters=f"Material SEC Form 8-K filing detected.{move_note}",
-            key_risk="Check the full 8-K exhibit text before acting; filings can contain mixed or already-priced details.",
+            headline_summary=f"Form 8-K: {items_part}",
+            why_it_matters="",
+            key_risk="",
             tickers=list(item.tickers),
             quote=quote,
             rule_score=score,
             ai_scored=False,
         )
 
-    # Standard press release / FDA / Finnhub news scoring
     title_text = item.title
     body_text = f"{item.title}. {item.summary[:700]}"
 
@@ -260,10 +286,8 @@ def rule_evaluate(
 
     for category, weight, pattern in CATALYST_RULES:
         if pattern.search(title_text):
-            # Headline match gets full weight
             score = weight
         elif pattern.search(body_text):
-            # Body-only match gets slightly lower weight
             score = max(weight - 1, 2)
         else:
             continue
@@ -273,11 +297,11 @@ def rule_evaluate(
             best_score = score
             best_category = category
 
-    # Require a verified US public ticker unless it's an FDA Press/Drugs breakthrough
-    if not item.tickers and not item.source.startswith("FDA"):
+    is_macro_hit = best_category == "MACRO / POLICY" and item.source in JOURNALISM_SOURCES
+    # Require a verified US public ticker unless it's FDA or a breaking Macro/Policy story from CNBC/MW/SA
+    if not item.tickers and not item.source.startswith("FDA") and not is_macro_hit:
         return None
 
-    # Allow watchlist items with any moderate catalyst or sharp price move
     if best_score == 0:
         if in_watchlist and quote is not None and abs(quote.change_pct) >= 4.0:
             best_score = 4
@@ -285,7 +309,6 @@ def rule_evaluate(
         else:
             return None
 
-    # Boost if multiple catalyst categories matched or live stock price is reacting sharply
     if len(matched_categories) >= 2:
         best_score += 1
     if in_watchlist:
@@ -304,17 +327,19 @@ def rule_evaluate(
         return None
 
     snippet = item.summary.strip()
-    if len(snippet) > 220:
-        snippet = snippet[:217].rsplit(" ", 1)[0] + "..."
-    why = snippet or "Matched high-impact market catalyst criteria."
+    # Avoid repeating the exact same text as the title
+    if snippet.lower().startswith(item.title.lower()[:40]):
+        snippet = ""
+    if len(snippet) > 200:
+        snippet = snippet[:197].rsplit(" ", 1)[0] + "..."
 
     return ScoredAlert(
         item=item,
         impact=impact,
         category=best_category or "CATALYST",
         headline_summary=item.title,
-        why_it_matters=why,
-        key_risk="Verify primary release details, valuation reaction, and liquidity before acting.",
+        why_it_matters=snippet,
+        key_risk="",
         tickers=list(item.tickers),
         quote=quote,
         rule_score=best_score,
@@ -325,29 +350,29 @@ def rule_evaluate(
 # ---------------------------------------------------------------------------
 # Stage 2: Optional Gemini Free-Tier AI Classifier
 # ---------------------------------------------------------------------------
-GEMINI_PROMPT = """You are a disciplined equity catalyst analyst filtering breaking news for a trader.
-Your job is to reject routine corporate PR fluff and ONLY mark genuinely market-moving fundamental catalysts as HIGH impact.
+GEMINI_PROMPT = """You are a disciplined equity & macro catalyst analyst filtering breaking news for an investor.
+Your job is to reject routine PR fluff and opinion pieces, and ONLY mark genuinely market-moving news as HIGH impact.
 
 HIGH impact examples:
-- Positive Phase 3 / pivotal clinical trial results or FDA drug approval (e.g., Moderna cancer vaccine Phase 3 success)
+- Central bank rate hikes/cuts, major AI/chip export controls, sweeping tariffs, CPI/jobs shocks
+- Positive Phase 3 / pivotal clinical trial results or FDA drug approval
 - Definitive M&A acquisition / takeover offer / buyout at a meaningful premium
-- Major unexpected earnings beat paired with significant full-year guidance raise (or shock guidance cut)
-- Transformative commercial/government contract or strategic investment (meaningful relative to company size)
+- Major earnings beat + full-year guidance raise (or shock guidance cut)
+- Transformative commercial/government contract or strategic investment
 - Major regulatory/antitrust/patent win or crisis (bankruptcy, accounting restatement)
 
 LOW or IGNORE examples:
-- Routine product updates, minor partnerships, awards, executive interviews, conferences
-- Early preclinical / Phase 1 announcements without extraordinary significance
-- Routine quarterly earnings in line with expectations, routine debt offerings, dividends, stock splits
+- Opinion columns, "stocks to buy", minor product updates, awards, executive interviews, conferences
+- Routine earnings in line with expectations, routine debt offerings, dividends, stock splits
 - Class-action lawsuits, market research reports, promotional fluff
 
 Analyze this news item and respond ONLY with valid JSON matching this exact schema:
 {
   "impact": "HIGH" | "MEDIUM" | "LOW" | "IGNORE",
-  "category": "CLINICAL / FDA" | "M&A / TAKEOVER" | "EARNINGS / GUIDANCE" | "MAJOR CONTRACT" | "TECH BREAKTHROUGH" | "REGULATORY / LEGAL" | "STRATEGIC / CAPITAL",
-  "headline_summary": "Crisp 6-12 word headline of the core catalyst",
-  "why_it_matters": "1-2 short sentences on novelty and fundamental business impact.",
-  "key_risk": "1 short sentence on the biggest risk, caveat, or priced-in concern."
+  "category": "MACRO / POLICY" | "CLINICAL / FDA" | "M&A / TAKEOVER" | "EARNINGS / GUIDANCE" | "MAJOR CONTRACT" | "TECH BREAKTHROUGH" | "REGULATORY / LEGAL" | "STRATEGIC / CAPITAL",
+  "headline_summary": "Crisp 6-14 word headline of the core catalyst",
+  "why_it_matters": "1-2 short sentences on novelty and market/business impact.",
+  "key_risk": "1 short sentence on the main risk or caveat."
 }
 """
 
@@ -371,8 +396,8 @@ def refine_with_gemini(
 
     user_content = (
         f"Source: {candidate.item.source}\n"
-        f"Tickers: {', '.join(candidate.tickers) or 'Unknown'}\n"
-        f"Company: {candidate.item.company_name or 'Unknown'}\n"
+        f"Tickers: {', '.join(candidate.tickers) or 'Market-wide'}\n"
+        f"Company: {candidate.item.company_name or 'Market-wide'}\n"
         f"Market: {quote_line}\n"
         f"Title: {candidate.item.title}\n"
         f"Summary: {candidate.item.summary[:900]}\n"
@@ -413,7 +438,6 @@ def refine_with_gemini(
             .get("text", "")
             .strip()
         )
-        # Strip accidental markdown code fences if any
         if text.startswith("```"):
             text = re.sub(r"^```(?:json)?\s*|\s*```$", "", text, flags=re.S).strip()
         parsed = json.loads(text)

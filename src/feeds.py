@@ -36,6 +36,13 @@ MATERIAL_8K_ITEMS = {
 
 RSS_FEEDS: list[tuple[str, str, bool]] = [
     # (source_name, url, allow_name_match)
+    # Financial breaking journalism (macro, policy, sector & mega-cap news)
+    ("CNBC Top", "https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=100003114", True),
+    ("CNBC Markets", "https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=20910258", True),
+    ("CNBC Tech", "https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=19854910", True),
+    ("MarketWatch", "https://feeds.content.dowjones.io/public/rss/mw_topstories", True),
+    ("Seeking Alpha", "https://seekingalpha.com/market_currents.xml", True),
+    # Official corporate press wires & FDA
     ("Business Wire", "https://feed.businesswire.com/rss/home/?rss=G1QFDERJXkJeGVtQXg==", False),
     ("PR Newswire", "https://www.prnewswire.com/rss/news-releases-list.rss", False),
     ("PR Newswire Health", "https://www.prnewswire.com/rss/health-latest-news/health-latest-news-list.rss", False),
@@ -151,7 +158,11 @@ def fetch_rss_feed(
         published_at = _parse_datetime(pub_raw)
 
         combined = f"{title} {summary[:600]}"
-        extracted = tickers.extract_tickers(combined, allow_name_match=allow_name_match)
+        extracted = tickers.extract_tickers(
+            combined,
+            allow_name_match=allow_name_match,
+            title_only=title,
+        )
         company_name = ""
         if extracted:
             info = tickers.lookup_ticker(extracted[0])
@@ -301,7 +312,7 @@ def fetch_all_news(
 ) -> list[NewsItem]:
     all_items: list[NewsItem] = []
 
-    with ThreadPoolExecutor(max_workers=8) as pool:
+    with ThreadPoolExecutor(max_workers=12) as pool:
         futures = {}
         for name, url, allow_name_match in RSS_FEEDS:
             fut = pool.submit(

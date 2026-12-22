@@ -8,10 +8,8 @@ Zero paid APIs. Zero `pip` dependencies (pure Python 3 standard library).
 
 ## What It Monitors (100% Free)
 
-- **Business Wire RSS** (major large-caps & biopharma, e.g. Moderna, Merck)
-- **PR Newswire RSS** (Main, Health/Biotech, Financial Services, Business Tech)
-- **SEC EDGAR Form 8-K Live Feed** (material events across all US-listed tickers, filtered by rare crisis items or `≥5%` live stock move so routine filings don't spam you)
-- **FDA Press Releases & Drugs RSS**
+- **Breaking Financial News** (CNBC Top News, CNBC Markets, CNBC Tech, MarketWatch Top Stories, Seeking Alpha Breaking Currents) — catches Fed/ECB/BOJ rate decisions, AI/chip export controls, tariffs, CPI/jobs shocks, and mega-cap headlines
+- **Official Corporate Press Wires & Filings**: Business Wire RSS, PR Newswire RSS (Main, Health/Biotech, Finance, Tech), SEC EDGAR Form 8-K Live Feed, FDA Press Releases & Drugs RSS
 - **Yahoo Finance Live Quotes & Multi-Timeframe Scanner** (includes extended-hours pre-market & after-hours price, % move vs. previous close, 30-min flash velocity, and volume):
   - **Top 20 US mega-caps**: Daily `±7%` **or** 30-min flash `±4%` (`TOP20_MOVE_PCT`, `TOP20_30M_PCT`)
   - **Top 21–100 US large-caps**: Daily `±10%` **or** 30-min flash `±6%` (`TOP100_MOVE_PCT`, `TOP100_30M_PCT`)
@@ -67,6 +65,23 @@ Hard noise filters automatically drop class-action law firm spam, routine divide
    - `TIMEZONE`: `Asia/Bangkok` *(default)*
    - `WATCHLIST`: comma-separated tickers for extra sensitivity, e.g. `MRNA,NVDA,TSLA`
 4. Go to the **Actions** tab → **Stock Catalyst Radar** → **Run workflow** → check **`Send a sample Moderna-style test alert to Telegram`** → click **Run workflow**. You should receive a formatted test alert in Telegram within ~15 seconds!
+
+---
+
+### Step 4 (Recommended): Bypass GitHub's 4–9 Hour Cron Delay (Free, 2 Min)
+GitHub Actions throttles built-in `on: schedule` crons heavily during busy hours (often delaying `*/5` runs by 4–9 hours), **but** executes `workflow_dispatch` API triggers in **~5 seconds**.
+
+To get **true every-5-minute polling for \$0**:
+1. Create a fine-grained GitHub Personal Access Token at [github.com/settings/personal-access-tokens/new](https://github.com/settings/personal-access-tokens/new) scoped **only** to this repo with **Actions: Read and write**.
+2. Create a free account at [cron-job.org](https://cron-job.org) → **Create Cronjob**:
+   - **URL**: `https://api.github.com/repos/YOUR_USER/YOUR_REPO/actions/workflows/catalyst-radar.yml/dispatches`
+   - **Schedule**: Every 5 minutes
+   - **Request Method**: `POST`
+   - **Headers**:
+     - `Authorization: Bearer YOUR_GITHUB_PAT`
+     - `Accept: application/vnd.github+json`
+     - `User-Agent: cron-job-trigger`
+   - **Request Body**: `{"ref":"main"}`
 
 ---
 
