@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 import os
 import sys
+import time
 from datetime import datetime, timedelta, timezone
 
 from .config import Config
@@ -344,16 +345,20 @@ def run_poll(cfg: Config) -> int:
                     "Use --dry-run to preview locally."
                 )
                 return 1
-            send_telegram_message(cfg.telegram_bot_token, cfg.telegram_chat_id, msg)
-            if alert.item.id.startswith("mover:") and alert.tickers and alert.quote:
-                state.mark_mover_alerted(alert.tickers[0], alert.quote.change_pct)
-            else:
-                state.mark_alert_sent(alert.tickers, alert.category)
-            sent_count += 1
-            print(
-                f"[sent] {alert.impact} | {','.join(alert.tickers) or 'MARKET'} | "
-                f"{alert.headline_summary[:70]}"
-            )
+            try:
+                send_telegram_message(cfg.telegram_bot_token, cfg.telegram_chat_id, msg)
+                if alert.item.id.startswith("mover:") and alert.tickers and alert.quote:
+                    state.mark_mover_alerted(alert.tickers[0], alert.quote.change_pct)
+                else:
+                    state.mark_alert_sent(alert.tickers, alert.category)
+                sent_count += 1
+                print(
+                    f"[sent] {alert.impact} | {','.join(alert.tickers) or 'MARKET'} | "
+                    f"{alert.headline_summary[:70]}"
+                )
+                time.sleep(0.3)
+            except Exception as exc:
+                print(f"[error] Failed to send alert for {','.join(alert.tickers) or 'MARKET'}: {exc}")
 
     if not cfg.dry_run:
         state.prune_and_save()

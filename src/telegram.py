@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import html
 import json
+import time
 import urllib.error
 import urllib.request
 from datetime import datetime, timezone
@@ -138,26 +139,45 @@ def send_telegram_message(bot_token: str, chat_id: str, html_text: str) -> None:
         raise ValueError("TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID must be set.")
 
     url = f"https://api.telegram.org/bot{bot_token}/sendMessage"
-    payload = {
-        "chat_id": chat_id,
-        "text": html_text,
-        "parse_mode": "HTML",
-        "disable_web_page_preview": True,
-    }
-    req = urllib.request.Request(
-        url,
-        data=json.dumps(payload).encode("utf-8"),
-        headers={"Content-Type": "application/json"},
-        method="POST",
-    )
-    try:
-        with urllib.request.urlopen(req, timeout=15) as resp:
-            result = json.loads(resp.read().decode("utf-8"))
-        if not result.get("ok"):
-            raise RuntimeError(f"Telegram API error: {result}")
-    except urllib.error.HTTPError as exc:
-        detail = exc.read().decode("utf-8", errors="replace")
-        raise RuntimeError(f"Telegram HTTP {exc.code}: {detail}") from exc
+    payload = json.dumps(
+        {
+            "chat_id": chat_id,
+            "text": html_text,
+            "parse_mode": "HTML",
+            "disable_web_page_preview": True,
+        }
+    ).encode("utf-8")
+
+    last_exc: Exception | None = None
+    for attempt in range(1, 4):
+        req = urllib.request.Request(
+            url,
+            data=payload,
+            headers={"Content-Type": "application/json", "Connection": "close"},
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=15) as resp:
+                result = json.loads(resp.read().decode("utf-8"))
+            if not result.get("ok"):
+                raise RuntimeError(f"Telegram API error: {result}")
+            return
+        except urllib.error.HTTPError as exc:
+            detail = exc.read().decode("utf-8", errors="replace")
+            if exc.code in {429, 500, 502, 503, 504} and attempt < 3:
+                time.sleep(attempt * 1.5)
+                last_exc = RuntimeError(f"Telegram HTTP {exc.code}: {detail}")
+                continue
+            raise RuntimeError(f"Telegram HTTP {exc.code}: {detail}") from exc
+        except (urllib.error.URLError, TimeoutError, ConnectionResetError, OSError) as exc:
+            last_exc = exc
+            if attempt < 3:
+                time.sleep(attempt * 1.5)
+                continue
+            raise RuntimeError(f"Telegram network error after 3 attempts: {exc}") from exc
+
+    if last_exc:
+        raise last_exc
 
 
 def detect_chat_ids(bot_token: str) -> list[tuple[str, str]]:
